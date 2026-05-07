@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+python-dotenv
+moviepy
+requests
+pillow
+python-multipart
+google-generativeai
+gtts
+elevenlabs

@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+
+# Node
+node_modules/
+dist/
+.eslintcache
+
+# Project Specific
+backend/generated_assets/
+backend/assets/
+*.mp4
+*.mp3
+*.png
+client_secrets.json
+
+# IDE
+.vscode/
+.idea/
+.DS_Store

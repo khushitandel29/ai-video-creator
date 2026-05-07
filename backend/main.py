@@ -1,0 +1,118 @@
+from fastapi import FastAPI, BackgroundTasks
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from typing import Optional, Dict
+import os
+import uuid
+import traceback
+
+from services.script_generator import generate_video_script
+from services.voice_generator import generate_voiceover
+from services.video_generator import fetch_stock_video, combine_audio_video
+from services.thumbnail_generator import generate_thumbnail
+from services.music_generator import get_background_music
+from services.youtube_uploader import upload_to_youtube
+
+app = FastAPI(
+    title="AI Video Creator API",
+    description="Advanced Backend API for AI-based Content + Video Creator",
+    version="2.4.0"
+)
+
+jobs: Dict[str, dict] = {}
+
+assets_dir = os.path.join(os.path.dirname(__file__), "generated_assets")
+os.makedirs(assets_dir, exist_ok=True)
+app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+class TopicRequest(BaseModel):
+    topic: str
+    aspect_ratio: Optional[str] = "portrait"
+    voice_provider: Optional[str] = "gtts"
+    personality: Optional[str] = "narrator"
+    language: Optional[str] = "English"
+    brand_name: Optional[str] = "AI Video Magic"
+
+def process_video_task(job_id: str, topic: str, aspect_ratio: str, voice_provider: str, personality: str, language: str, brand_name: str):
+    try:
+        jobs[job_id] = {"status": "processing", "message": f"Thinking in {language}..."}
+        
+        # 1. Script in chosen language
+        script_data = generate_video_script(topic, language=language)
+        mood = script_data.get("mood", "educational")
+        
+        # 2. Voice in chosen language
+        jobs[job_id]["message"] = f"Generating {language} voiceover ({personality})..."
+        full_text = f"{script_data.get('hook', '')} {script_data.get('body', '')} {script_data.get('cta', '')}"
+        audio_path = generate_voiceover(full_text, f"voice_{job_id}.mp3", provider=voice_provider, personality=personality, language=language)
+        
+        # 3. Music
+        jobs[job_id]["message"] = f"Choosing {mood} music score..."
+        music_path = get_background_music(mood=mood)
+        
+        # 4. Thumbnail
+        jobs[job_id]["message"] = "Generating localized thumbnail..."
+        thumb_name = f"thumb_{job_id}.png"
+        generate_thumbnail(script_data.get("title", topic), thumb_name)
+        
+        # 5. Video with Progress Bar & Watermark
+        jobs[job_id]["message"] = "Baking video with viral progress bar & watermark..."
+        orientation = "portrait" if aspect_ratio == "portrait" else "landscape"
+        combine_audio_video(
+            audio_path=audio_path, 
+            script_segments=[script_data.get('hook',''), script_data.get('body',''), script_data.get('cta','')], 
+            visual_queries=script_data.get('visual_queries', {}),
+            orientation=orientation,
+            output_filename=f"video_{job_id}.mp4",
+            music_path=music_path,
+            brand_name=brand_name
+        )
+        
+        base_url = "http://127.0.0.1:8000/assets"
+        jobs[job_id] = {
+            "status": "completed",
+            "message": "Global Project Ready!",
+            "result": {
+                "job_id": job_id,
+                "language": language,
+                "script": script_data,
+                "video_url": f"{base_url}/video_{job_id}.mp4",
+                "thumbnail_url": f"{base_url}/{thumb_name}",
+                "local_path": os.path.join(assets_dir, f"video_{job_id}.mp4"),
+                "seo": {
+                    "title": script_data.get("title", topic),
+                    "description": script_data.get("description", ""),
+                    "tags": script_data.get("tags", [])
+                }
+            }
+        }
+    except Exception as e:
+        print(traceback.format_exc())
+        jobs[job_id] = {"status": "failed", "message": str(e)}
+
+@app.post("/api/generate")
+def start(request: TopicRequest, background_tasks: BackgroundTasks):
+    job_id = str(uuid.uuid4())[:8]
+    jobs[job_id] = {"status": "queued", "message": "Starting Global Engine..."}
+    background_tasks.add_task(process_video_task, job_id, request.topic, request.aspect_ratio, request.voice_provider, request.personality, request.language, request.brand_name)
+    return {"status": "queued", "job_id": job_id}
+
+@app.get("/api/status/{job_id}")
+def status(job_id: str): return jobs.get(job_id, {"status": "error"})
+
+@app.post("/api/publish")
+def publish(request: dict, background_tasks: BackgroundTasks):
+    job = jobs.get(request.get("job_id"))
+    if not job: return {"status": "error"}
+    res = job["result"]
+    background_tasks.add_task(upload_to_youtube, res["local_path"], res["seo"]["title"], res["seo"]["description"], res["seo"]["tags"])
+    return {"status": "ok", "message": "Publishing to YouTube..."}
