@@ -13,11 +13,12 @@ from services.video_generator import fetch_stock_video, combine_audio_video
 from services.thumbnail_generator import generate_thumbnail
 from services.music_generator import get_background_music
 from services.youtube_uploader import upload_to_youtube
+from services.avatar_generator import generate_talking_avatar
 
 app = FastAPI(
     title="AI Video Creator API",
     description="Advanced Backend API for AI-based Content + Video Creator",
-    version="2.4.0"
+    version="2.5.0"
 )
 
 jobs: Dict[str, dict] = {}
@@ -41,32 +42,51 @@ class TopicRequest(BaseModel):
     personality: Optional[str] = "narrator"
     language: Optional[str] = "English"
     brand_name: Optional[str] = "AI Video Magic"
+    script_data: Optional[dict] = None # For Interactive Editor
+    use_avatar: Optional[bool] = False # For Talking Avatar
 
-def process_video_task(job_id: str, topic: str, aspect_ratio: str, voice_provider: str, personality: str, language: str, brand_name: str):
+def process_video_task(job_id: str, topic: str, aspect_ratio: str, voice_provider: str, personality: str, language: str, brand_name: str, script_data: Optional[dict], use_avatar: bool):
     try:
-        jobs[job_id] = {"status": "processing", "message": f"Thinking in {language}..."}
-        
-        # 1. Script in chosen language
-        script_data = generate_video_script(topic, language=language)
+        # 1. Script (Use provided or generate new)
+        if script_data:
+            jobs[job_id] = {"status": "processing", "message": "Using your edited script..."}
+        else:
+            jobs[job_id] = {"status": "processing", "message": f"Thinking in {language}..."}
+            script_data = generate_video_script(topic, language=language)
+            
         mood = script_data.get("mood", "educational")
         
-        # 2. Voice in chosen language
-        jobs[job_id]["message"] = f"Generating {language} voiceover ({personality})..."
+        # Fix: If mood is a list, take the first element
+        if isinstance(mood, list) and len(mood) > 0:
+            mood = mood[0]
+        elif isinstance(mood, list):
+            mood = "educational"
+            
         full_text = f"{script_data.get('hook', '')} {script_data.get('body', '')} {script_data.get('cta', '')}"
+        
+        # 2. Voice
+        jobs[job_id]["message"] = f"Generating {language} voiceover ({personality})..."
         audio_path = generate_voiceover(full_text, f"voice_{job_id}.mp3", provider=voice_provider, personality=personality, language=language)
         
-        # 3. Music
+        # 3. Talking Avatar (If requested)
+        avatar_url = None
+        if use_avatar:
+            jobs[job_id]["message"] = "Generating Talking AI Avatar (this may take longer)..."
+            avatar_url = generate_talking_avatar(full_text)
+            
+        # 4. Music
         jobs[job_id]["message"] = f"Choosing {mood} music score..."
         music_path = get_background_music(mood=mood)
         
-        # 4. Thumbnail
+        # 5. Thumbnail
         jobs[job_id]["message"] = "Generating localized thumbnail..."
         thumb_name = f"thumb_{job_id}.png"
         generate_thumbnail(script_data.get("title", topic), thumb_name)
         
-        # 5. Video with Progress Bar & Watermark
+        # 6. Video with Progress Bar & Watermark
         jobs[job_id]["message"] = "Baking video with viral progress bar & watermark..."
         orientation = "portrait" if aspect_ratio == "portrait" else "landscape"
+        
         combine_audio_video(
             audio_path=audio_path, 
             script_segments=[script_data.get('hook',''), script_data.get('body',''), script_data.get('cta','')], 
@@ -87,6 +107,7 @@ def process_video_task(job_id: str, topic: str, aspect_ratio: str, voice_provide
                 "script": script_data,
                 "video_url": f"{base_url}/video_{job_id}.mp4",
                 "thumbnail_url": f"{base_url}/{thumb_name}",
+                "avatar_url": avatar_url,
                 "local_path": os.path.join(assets_dir, f"video_{job_id}.mp4"),
                 "seo": {
                     "title": script_data.get("title", topic),
@@ -99,11 +120,31 @@ def process_video_task(job_id: str, topic: str, aspect_ratio: str, voice_provide
         print(traceback.format_exc())
         jobs[job_id] = {"status": "failed", "message": str(e)}
 
+@app.post("/api/plan")
+def plan_video(request: TopicRequest):
+    """Generates only the script and visual queries for the user to edit."""
+    try:
+        script_data = generate_video_script(request.topic, language=request.language)
+        return {"status": "success", "script_data": script_data}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
 @app.post("/api/generate")
 def start(request: TopicRequest, background_tasks: BackgroundTasks):
     job_id = str(uuid.uuid4())[:8]
     jobs[job_id] = {"status": "queued", "message": "Starting Global Engine..."}
-    background_tasks.add_task(process_video_task, job_id, request.topic, request.aspect_ratio, request.voice_provider, request.personality, request.language, request.brand_name)
+    background_tasks.add_task(
+        process_video_task, 
+        job_id, 
+        request.topic, 
+        request.aspect_ratio, 
+        request.voice_provider, 
+        request.personality, 
+        request.language, 
+        request.brand_name,
+        request.script_data,
+        request.use_avatar
+    )
     return {"status": "queued", "job_id": job_id}
 
 @app.get("/api/status/{job_id}")

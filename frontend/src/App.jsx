@@ -8,6 +8,7 @@ function App() {
   const [voiceProvider, setVoiceProvider] = useState('gtts')
   const [personality, setPersonality] = useState('narrator')
   const [language, setLanguage] = useState('English')
+  const [useAvatar, setUseAvatar] = useState(false)
   
   const [isLoading, setIsLoading] = useState(false)
   const [statusMessage, setStatusMessage] = useState('')
@@ -16,6 +17,9 @@ function App() {
   const [jobId, setJobId] = useState(null)
   const [history, setHistory] = useState([])
   const [isPublishing, setIsPublishing] = useState(false)
+  
+  // Interactive Editor State
+  const [plannedScript, setPlannedScript] = useState(null)
 
   useEffect(() => {
     const saved = localStorage.getItem('video_history');
@@ -51,21 +55,48 @@ function App() {
     return () => clearInterval(pollInterval);
   }, [jobId, isLoading, history]);
 
-  const handleGenerate = async () => {
+  const handlePlan = async () => {
+    if (!topic.trim()) return;
+    setIsLoading(true); setError(null); setPlannedScript(null);
+    setStatusMessage('Planning video structure...');
+    try {
+      const response = await fetch('http://127.0.0.1:8000/api/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic, language }),
+      });
+      const data = await response.json();
+      if (data.status === 'success') {
+        setPlannedScript(data.script_data);
+      } else {
+        setError(data.message);
+      }
+    } catch (err) { setError('Connection failed.'); }
+    finally { setIsLoading(false); }
+  }
+
+  const handleGenerate = async (isFromPlan = false) => {
     if (!topic.trim()) return;
     setIsLoading(true); setError(null); setResult(null);
     setStatusMessage('Awakening the AI Creative Engine...');
     try {
+      const body = { 
+        topic, 
+        aspect_ratio: aspectRatio, 
+        voice_provider: voiceProvider, 
+        personality,
+        language,
+        use_avatar: useAvatar
+      };
+      
+      if (isFromPlan && plannedScript) {
+        body.script_data = plannedScript;
+      }
+
       const response = await fetch('http://127.0.0.1:8000/api/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          topic, 
-          aspect_ratio: aspectRatio, 
-          voice_provider: voiceProvider, 
-          personality,
-          language
-        }),
+        body: JSON.stringify(body),
       });
       const data = await response.json();
       if (data.status === 'queued') setJobId(data.job_id);
@@ -101,7 +132,7 @@ function App() {
           {history.map((item, index) => (
             <div key={index} className="history-item" onClick={() => setResult(item)}>
               <div className="history-title">{item.seo.title}</div>
-              <div className="history-meta">{item.language} • {item.script.mood.toUpperCase()}</div>
+              <div className="history-meta">{item.language} • {Array.isArray(item.script.mood) ? item.script.mood[0].toUpperCase() : item.script.mood.toUpperCase()}</div>
             </div>
           ))}
         </div>
@@ -163,9 +194,19 @@ function App() {
               </div>
             </div>
 
-            <button className="generate-btn glow" onClick={handleGenerate} disabled={isLoading || !topic.trim()}>
-              {isLoading ? 'EXECUTING CINEMATIC SEQUENCE...' : 'CREATE PERFECT VIDEO'}
-            </button>
+            <div className="input-group" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <input type="checkbox" id="avatarCheck" checked={useAvatar} onChange={(e) => setUseAvatar(e.target.checked)} disabled={isLoading} />
+              <label htmlFor="avatarCheck" style={{ marginBottom: 0 }}>🎭 Enable Talking AI Avatar (Faceless Level 100)</label>
+            </div>
+
+            <div className="action-row" style={{ display: 'flex', gap: '10px' }}>
+              <button className="secondary-btn" style={{ flex: 1 }} onClick={handlePlan} disabled={isLoading || !topic.trim()}>
+                ✂️ Step 1: Plan & Edit
+              </button>
+              <button className="generate-btn glow" style={{ flex: 2, marginTop: 0 }} onClick={() => handleGenerate(false)} disabled={isLoading || !topic.trim()}>
+                🚀 One-Click Generate
+              </button>
+            </div>
 
             {isLoading && (
               <div className="loader-container">
@@ -200,6 +241,53 @@ function App() {
             )}
           </div>
         </div>
+
+        {/* Interactive Editor Section */}
+        {plannedScript && (
+          <div className="data-sections" style={{ marginTop: '20px' }}>
+            <div className="glass-card" style={{ gridColumn: 'span 2' }}>
+              <h3>Interactive Editor</h3>
+              <p style={{ color: 'var(--text-dim)', marginBottom: '1rem' }}>Edit the script and visual queries below before generating the video.</p>
+              
+              <div className="settings-grid">
+                <div className="input-group">
+                  <label>Hook Script</label>
+                  <textarea className="glass-input" value={plannedScript.hook} onChange={(e) => setPlannedScript({...plannedScript, hook: e.target.value})} />
+                </div>
+                <div className="input-group">
+                  <label>Hook Visual Query</label>
+                  <input className="glass-input" value={plannedScript.visual_queries.hook} onChange={(e) => setPlannedScript({...plannedScript, visual_queries: {...plannedScript.visual_queries, hook: e.target.value}})} />
+                </div>
+              </div>
+
+              <div className="settings-grid">
+                <div className="input-group">
+                  <label>Body Script</label>
+                  <textarea className="glass-input" value={plannedScript.body} onChange={(e) => setPlannedScript({...plannedScript, body: e.target.value})} />
+                </div>
+                <div className="input-group">
+                  <label>Body Visual Queries (Comma separated)</label>
+                  <input className="glass-input" value={plannedScript.visual_queries.body.join(', ')} onChange={(e) => setPlannedScript({...plannedScript, visual_queries: {...plannedScript.visual_queries, body: e.target.value.split(',').map(s => s.trim())}})} />
+                </div>
+              </div>
+
+              <div className="settings-grid">
+                <div className="input-group">
+                  <label>CTA Script</label>
+                  <textarea className="glass-input" value={plannedScript.cta} onChange={(e) => setPlannedScript({...plannedScript, cta: e.target.value})} />
+                </div>
+                <div className="input-group">
+                  <label>CTA Visual Query</label>
+                  <input className="glass-input" value={plannedScript.visual_queries.cta} onChange={(e) => setPlannedScript({...plannedScript, visual_queries: {...plannedScript.visual_queries, cta: e.target.value}})} />
+                </div>
+              </div>
+
+              <button className="generate-btn glow" onClick={() => handleGenerate(true)}>
+                🎬 Step 2: Generate Video from Edited Plan
+              </button>
+            </div>
+          </div>
+        )}
 
         {result && (
           <div className="data-sections">
