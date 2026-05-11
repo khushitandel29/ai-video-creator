@@ -18,13 +18,19 @@ def generate_talking_avatar(script_text: str, source_image_url: str = None) -> s
     
     headers = {
         "accept": "application/json",
-        "content-type": "application/json",
-        "authorization": f"Basic {DID_API_KEY}"
+        "content-type": "application/json"
     }
+    
+    auth = None
+    if ":" in DID_API_KEY:
+        user, passw = DID_API_KEY.split(":")
+        auth = (user, passw)
+    else:
+        headers["authorization"] = f"Basic {DID_API_KEY}"
     
     # Default avatar image if none provided
     if not source_image_url:
-        source_image_url = "https://create-images-results.d-id.com/DefaultProject/talking_heads/man_1.jpg"
+        source_image_url = "https://d-id-public-bucket.s3.us-west-2.amazonaws.com/alice.jpg"
         
     payload = {
         "source_url": source_image_url,
@@ -43,7 +49,7 @@ def generate_talking_avatar(script_text: str, source_image_url: str = None) -> s
     }
     
     try:
-        response = requests.post(url, json=payload, headers=headers)
+        response = requests.post(url, json=payload, headers=headers, auth=auth)
         if response.status_code == 201:
             data = response.json()
             talk_id = data.get("id")
@@ -51,7 +57,7 @@ def generate_talking_avatar(script_text: str, source_image_url: str = None) -> s
             
             # Polling for result (simplified for demo)
             import time
-            for _ in range(10):
+            for _ in range(30):
                 time.sleep(10)
                 status_res = requests.get(f"{url}/{talk_id}", headers=headers).json()
                 if status_res.get("status") == "done":
@@ -59,8 +65,7 @@ def generate_talking_avatar(script_text: str, source_image_url: str = None) -> s
                     
             return None
         else:
-            print(f"D-ID Failed: {response.text}")
-            return None
+            raise Exception(f"D-ID API Error: {response.text}")
     except Exception as e:
         print(f"Error calling D-ID: {e}")
-        return None
+        raise e

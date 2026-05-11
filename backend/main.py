@@ -44,8 +44,10 @@ class TopicRequest(BaseModel):
     brand_name: Optional[str] = "AI Video Magic"
     script_data: Optional[dict] = None # For Interactive Editor
     use_avatar: Optional[bool] = False # For Talking Avatar
+    use_cartoon: Optional[bool] = False # For Free Cartoon Mode
+    style_preset: Optional[str] = "Disney" # For Cartoon Style
 
-def process_video_task(job_id: str, topic: str, aspect_ratio: str, voice_provider: str, personality: str, language: str, brand_name: str, script_data: Optional[dict], use_avatar: bool):
+def process_video_task(job_id: str, topic: str, aspect_ratio: str, voice_provider: str, personality: str, language: str, brand_name: str, script_data: Optional[dict], use_avatar: bool, use_cartoon: bool, style_preset: str):
     try:
         # 1. Script (Use provided or generate new)
         if script_data:
@@ -94,7 +96,9 @@ def process_video_task(job_id: str, topic: str, aspect_ratio: str, voice_provide
             orientation=orientation,
             output_filename=f"video_{job_id}.mp4",
             music_path=music_path,
-            brand_name=brand_name
+            brand_name=brand_name,
+            use_cartoon=use_cartoon,
+            style_preset=style_preset
         )
         
         base_url = "http://127.0.0.1:8000/assets"
@@ -143,7 +147,9 @@ def start(request: TopicRequest, background_tasks: BackgroundTasks):
         request.language, 
         request.brand_name,
         request.script_data,
-        request.use_avatar
+        request.use_avatar,
+        request.use_cartoon,
+        request.style_preset
     )
     return {"status": "queued", "job_id": job_id}
 
@@ -157,3 +163,45 @@ def publish(request: dict, background_tasks: BackgroundTasks):
     res = job["result"]
     background_tasks.add_task(upload_to_youtube, res["local_path"], res["seo"]["title"], res["seo"]["description"], res["seo"]["tags"])
     return {"status": "ok", "message": "Publishing to YouTube..."}
+
+@app.post("/api/prompt-to-video")
+def prompt_to_video(request: dict):
+    prompt = request.get("prompt")
+    if not prompt:
+        return {"status": "error", "message": "Prompt is required"}
+    try:
+        from services.video_generator import fetch_stock_video
+        import os
+        video_path = fetch_stock_video(prompt, orientation="landscape")
+        if video_path:
+            v_name = os.path.basename(video_path)
+            base_url = "http://127.0.0.1:8000/assets"
+            # The file is saved in generated_assets/clips/
+            return {"status": "success", "video_url": f"{base_url}/clips/{v_name}"}
+        else:
+            return {"status": "error", "message": "No video found for this prompt"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+@app.post("/api/generate-avatar")
+def generate_avatar(request: dict):
+    script_text = request.get("script_text")
+    image_url = request.get("image_url")
+    if not script_text:
+        return {"status": "error", "message": "Script text is required"}
+    try:
+        from dotenv import load_dotenv
+        import os
+        # Force reload .env to get the new key
+        load_dotenv(os.path.join(os.path.dirname(__file__), ".env"), override=True)
+        
+        import services.avatar_generator
+        services.avatar_generator.DID_API_KEY = os.getenv("DID_API_KEY")
+        
+        avatar_url = services.avatar_generator.generate_talking_avatar(script_text, image_url)
+        if avatar_url:
+            return {"status": "success", "avatar_url": avatar_url}
+        else:
+            return {"status": "error", "message": "Failed to generate avatar. Check if D-ID API key is valid."}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
